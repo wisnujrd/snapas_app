@@ -1,0 +1,145 @@
+# ==========================================
+# SnaPas - Git Ignore
+# ==========================================
+
+# Laravel
+/vendor/
+/bootstrap/cache/*.php
+/public/build/
+/public/hot
+/public/storage
+/storage/*.key
+/storage/pail/
+.phpunit.result.cache
+.phpunit.cache/
+.phpactor.json
+auth.json
+Homestead.json
+Homestead.yaml
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+!.env.testing.example
+# NativePHP/Vite build-path definitions copied from the vendor template.
+!/nativephp/electron/.env.development
+!/nativephp/electron/.env.production
+.netrc
+.pypirc
+/.npmrc
+*.jks
+*.keystore
+*.ppk
+*.pem
+*.key
+*.pfx
+*.p12
+
+# Local databases
+/database/*.sqlite
+/database/*.sqlite-*
+/database/*.sqlite3
+/database/*.sqlite3-*`n/database/*.db`n/database/*.db-*
+
+# Laravel runtime
+/storage/logs/*
+/storage/framework/cache/data/*
+/storage/framework/sessions/*
+/storage/framework/views/*
+/storage/framework/testing/*
+/storage/app/private/*
+/storage/app/public/*
+!/storage/**/.gitignore
+
+# Node.js
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+.npm/
+
+# Python virtual environments
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+*.egg-info/
+
+# Python and PyInstaller build
+/ai/build/
+/ai/dist/
+/ai/.cache/
+
+# AI runtime and bundled models
+/extras/rembg_server/
+/extras/models/
+/storage/app/models/`n/storage/app/rembg-models/
+.rembg/
+.u2net/
+*.onnx
+*.onnx.data
+*.safetensors
+*.pth
+*.pt
+
+# NativePHP and Electron
+# Keep nativephp/electron/build/ (icons, entitlements and notarization script).
+/build/
+/nativephp/electron/electron-plugin/dist/
+/nativephp/electron/electron-plugin/coverage/
+/nativephp/electron/node_modules/
+/nativephp/electron/dist/
+/nativephp/electron/out/
+/nativephp/electron/build-output/
+/nativephp/electron/.vite/
+
+# Generated installers and binaries
+*.exe
+*.msi
+*.dll
+*.pyd
+*.dmg
+*.AppImage
+*.blockmap
+*.asar
+*.whl
+
+# Logs and temporary files
+*.log
+*.tmp
+*.temp
+*.part
+*.bak
+
+# IDE and editor
+.idea/
+.vscode/
+.fleet/
+.history/
+*.swp
+*.swo
+
+# Operating system
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Keep project documentation
+!NOTES.md
+!AGENTS.md
+!README.md
+
+# Keep dependency manifests
+!composer.json
+!composer.lock
+!package.json
+!package-lock.json
+!requirements.txt
+!*.spec

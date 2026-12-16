@@ -1,0 +1,4 @@
+# Runtime AI CPU. Versi berasal dari metadata paket di venv workspace.
+rembg[cpu]==2.0.85
+onnxruntime==1.31.0
+Pillow==12.3.0
