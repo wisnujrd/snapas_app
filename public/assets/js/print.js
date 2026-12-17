@@ -20,7 +20,7 @@
 
     var S = {
         paperId: '10x15', cw: 10, ch: 15, orient: 'p',
-        gap: 0.7, margin: 0.5, copies: 1, unit: 'cm',
+        gap: 0.5, margin: 0.5, copies: 1, unit: 'cm',
         mode: 'all', box: true, cut: false, center: false,
         items: [], pages: 1, page: 0, sel: null, scale: 20
     };

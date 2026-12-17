@@ -133,7 +133,7 @@
                 });
             }, Promise.resolve()).then(function () {
                 /* foto baru: buang pengaturan per foto dari sesi sebelumnya */
-                ['snapas_crops', 'snapas_qty', 'snapas_bgs', 'snapas_sizes'].forEach(storageRemove);
+                ['snapas_crops', 'snapas_qty', 'snapas_bgs', 'snapas_sizes', 'snapas_formal'].forEach(storageRemove);
                 storageRemove(KEY_IMAGE);
 
                 if (!storageSet(KEY_IMAGES, JSON.stringify(photos))) {
@@ -214,14 +214,29 @@
         return { w: imgW, h: imgW / r };
     }
 
-    /* Kotak crop dalam piksel gambar. c = { cx, cy (pecahan 0-1), zoom }.
-       Kotak boleh melewati tepi foto kalau zoom < 1. */
+    function defaultCrop() {
+        return { cx: 0.5, cy: 0.5, zoom: 1, turns: 0, tilt: 0 };
+    }
+
+    function normalizeTurns(turns) {
+        return ((Math.round(turns) % 4) + 4) % 4;
+    }
+
+    /* Proyeksi frame ke sumbu sumber dipakai untuk membatasi pan dan mendeteksi padding. */
     function cropFrame(imgW, imgH, cm, c) {
+        var angle = (c.turns * 90 + c.tilt) * Math.PI / 180;
+        var cos = Math.cos(angle), sin = Math.sin(angle);
         var b = baseFrame(imgW, imgH, cm);
-        var w = b.w / c.zoom, h = b.h / c.zoom;
-        var cx = clampCenter(c.cx * imgW, w, imgW);
-        var cy = clampCenter(c.cy * imgH, h, imgH);
-        return { x: cx - w / 2, y: cy - h / 2, w: w, h: h, cx: cx / imgW, cy: cy / imgH };
+        var projectedW = Math.abs(cos) * b.w + Math.abs(sin) * b.h;
+        var projectedH = Math.abs(sin) * b.w + Math.abs(cos) * b.h;
+        var boundW = projectedW / c.zoom, boundH = projectedH / c.zoom;
+        var cx = clampCenter(c.cx * imgW, boundW, imgW);
+        var cy = clampCenter(c.cy * imgH, boundH, imgH);
+        return {
+            angle: angle, cos: cos, sin: sin,
+            w: b.w / c.zoom, h: b.h / c.zoom, cx: cx / imgW, cy: cy / imgH,
+            empty: boundW > imgW + 0.5 || boundH > imgH + 0.5
+        };
     }
 
     function cmToPx(cm) {
@@ -234,13 +249,12 @@
             ctx.fillStyle = fill;
             ctx.fillRect(0, 0, outW, outH);
         }
-        var k = outW / f.w;
-        var x1 = Math.max(0, f.x), y1 = Math.max(0, f.y);
-        var x2 = Math.min(img.width, f.x + f.w), y2 = Math.min(img.height, f.y + f.h);
-        if (x2 > x1 && y2 > y1) {
-            ctx.drawImage(img, x1, y1, x2 - x1, y2 - y1,
-                (x1 - f.x) * k, (y1 - f.y) * (outH / f.h), (x2 - x1) * k, (y2 - y1) * (outH / f.h));
-        }
+        ctx.save();
+        ctx.translate(outW / 2, outH / 2);
+        ctx.scale(outW / f.w, outH / f.h);
+        ctx.rotate(f.angle);
+        ctx.drawImage(img, -f.cx * img.width, -f.cy * img.height);
+        ctx.restore();
     }
 
     function dataUrlToBytes(url) {
@@ -404,7 +418,10 @@
 
         var results = [];         // hasil akhir: [{ photo, size, cm, qty, image }]
         var resultKey = null;     // kombinasi pengaturan untuk hasil itu
-        var bgCache = {};         // nomorFoto -> { color, image }  (rembg paling lama, jadi disimpan)
+        var bgCache = {};         // nomorFoto -> { color, promise }; rembg menyimpan foreground transparan
+        var prepared = {};
+        var previewKey = null;
+        var previewRevision = 0;
         var runId = 0;            // penanda proses yang sedang berlaku
         var controller = null;    // untuk membatalkan permintaan yang masih jalan
 
@@ -449,7 +466,16 @@
         var cropTools = document.getElementById('cropTools');
         var cropZoom = document.getElementById('cropZoom');
         var cropReset = document.getElementById('cropReset');
+        var cropOrient = document.getElementById('cropOrient');
+        var cropLeft = document.getElementById('cropLeft');
+        var cropRight = document.getElementById('cropRight');
+        var cropTiltToggle = document.getElementById('cropTiltToggle');
+        var cropTiltControls = document.getElementById('cropTiltControls');
+        var cropTilt = document.getElementById('cropTilt');
+        var cropTiltValue = document.getElementById('cropTiltValue');
+        var cropTiltReset = document.getElementById('cropTiltReset');
         var cropInfo = document.getElementById('cropInfo');
+        var tiltOpenByPhoto = {};
 
         cropZoom.min = Math.round(CROP_ZOOM_MIN * 100);
         cropZoom.max = Math.round(CROP_ZOOM_MAX * 100);
@@ -476,7 +502,9 @@
                     if (sc && isFinite(sc.cx) && isFinite(sc.cy) && isFinite(sc.zoom)) {
                         cropsAll[i][k] = {
                             cx: sc.cx, cy: sc.cy,
-                            zoom: Math.min(CROP_ZOOM_MAX, Math.max(CROP_ZOOM_MIN, sc.zoom))
+                            zoom: Math.min(CROP_ZOOM_MAX, Math.max(CROP_ZOOM_MIN, sc.zoom)),
+                            turns: Number.isFinite(sc.turns) ? normalizeTurns(sc.turns) : 0,
+                            tilt: Number.isFinite(sc.tilt) ? Math.min(45, Math.max(-45, sc.tilt)) : 0
                         };
                     }
                 });
@@ -496,7 +524,7 @@
         })();
 
         function getCrop(i, k) {
-            if (!cropsAll[i][k]) cropsAll[i][k] = { cx: 0.5, cy: 0.5, zoom: 1 };
+            if (!cropsAll[i][k]) cropsAll[i][k] = defaultCrop();
             return cropsAll[i][k];
         }
 
@@ -530,8 +558,11 @@
 
         var srcImg = null;                 // gambar asli foto yang sedang dilihat
         var srcImgs = {};                  // cache gambar yang sudah dimuat
+        var srcLoading = {};
         var stage = document.createElement('canvas');
         stage.className = 'preview__img crop-stage';
+        var garmentPreview = document.createElement('canvas');
+        garmentPreview.className = 'preview__img formal-preview';
         var drag = null;
 
         /* ----- Preview + tombol kiri/kanan antar foto ----- */
@@ -541,6 +572,10 @@
         preview.src = photos[0];
 
         var navParts = [];
+        var previewStatus = document.createElement('span');
+        previewStatus.className = 'preview__processing';
+        previewStatus.setAttribute('role', 'status');
+        previewStatus.hidden = true;
         var prevBtn = null, nextPhotoBtn = null, countEl = null;
 
         if (N > 1) {
@@ -569,6 +604,7 @@
             previewBox.innerHTML = '';
             previewBox.appendChild(el);
             navParts.forEach(function (p) { previewBox.appendChild(p); });
+            previewBox.appendChild(previewStatus);
         }
 
         previewBox.classList.add('has-image');
@@ -599,7 +635,7 @@
         cropFit.className = 'crop-reset';
         cropFit.id = 'cropFit';
         cropFit.textContent = 'Muat semua';
-        cropFit.title = 'Perkecil sampai seluruh foto masuk kotak, sisanya diisi warna latar';
+        cropFit.title = 'Pusatkan dan perkecil foto dengan mempertahankan rotasi dan kemiringan';
         cropReset.parentNode.insertBefore(cropFit, cropReset);
 
         function ensureEdit() {
@@ -625,9 +661,6 @@
             var c = getCrop(idx, editSize);
             var cm = SIZE_CM[editSize];
             var f = cropFrame(srcImg.width, srcImg.height, cm, c);
-            c.cx = f.cx;
-            c.cy = f.cy;
-
             var W = stage.width, H = stage.height;
             var ctx = stage.getContext('2d');
             var fill = fillFor(idx);
@@ -664,11 +697,9 @@
             var text = fmtCm(cm[0]) + ' × ' + fmtCm(cm[1]) + ' cm  ·  hasil ' +
                 cmToPx(cm[0]) + ' × ' + cmToPx(cm[1]) + ' px (' + OUT_DPI + ' dpi)';
 
-            var empty = f.x < -0.5 || f.y < -0.5 ||
-                f.x + f.w > srcImg.width + 0.5 || f.y + f.h > srcImg.height + 0.5;
             var cls = '';
 
-            if (empty) {
+            if (f.empty) {
                 text += '  ·  bagian kosong diisi ' + fillName(fillFor(idx));
             } else {
                 text += '  ·  ketajaman foto ' + dpi + ' dpi';
@@ -711,10 +742,20 @@
         function syncCrop() {
             renderSizes();
             cropTools.hidden = !editSize;
-            if (editSize) cropZoom.value = Math.round(getCrop(idx, editSize).zoom * 100);
+            if (editSize) {
+                var c = getCrop(idx, editSize);
+                cropZoom.value = Math.round(c.zoom * 100);
+                cropTilt.value = c.tilt;
+                cropTiltValue.textContent = c.tilt.toFixed(1).replace('.', ',') + '°';
+                cropTiltReset.disabled = c.tilt === 0;
+            }
 
             var on = editing();
-            var wanted = on ? stage : preview;
+            cropOrient.hidden = !on;
+            cropTiltToggle.disabled = !on;
+            cropTiltToggle.checked = tiltOpenByPhoto[idx] === true;
+            cropTiltControls.hidden = !cropTiltToggle.checked;
+            var wanted = on ? stage : srcImg === garmentPreview ? garmentPreview : preview;
             if (previewBox.firstChild !== wanted) mountPreview(wanted);
 
             if (on) {
@@ -790,10 +831,16 @@
             if (!editSize) return;
             var c = getCrop(idx, editSize);
             c.zoom = Math.min(CROP_ZOOM_MAX, Math.max(CROP_ZOOM_MIN, z));
-            cropZoom.value = Math.round(c.zoom * 100);
-            if (editing()) drawStage();
-            updateInfo();
+            syncCrop();
             saveCrops();
+        }
+
+        function setOrientation(turnDelta, tilt) {
+            if (!editSize) return;
+            var c = getCrop(idx, editSize);
+            c.turns = normalizeTurns(c.turns + turnDelta);
+            if (tilt !== undefined) c.tilt = tilt;
+            setZoom(c.zoom);
         }
 
         stage.addEventListener('pointerdown', function (e) {
@@ -801,22 +848,23 @@
             var c = getCrop(idx, editSize);
             var f = cropFrame(srcImg.width, srcImg.height, SIZE_CM[editSize], c);
             drag = { x: e.clientX, y: e.clientY, cx: f.cx, cy: f.cy };
-            c.cx = f.cx;
-            c.cy = f.cy;
             stage.setPointerCapture(e.pointerId);
             stage.classList.add('is-dragging');
         });
 
         /* Geser foto di dalam bingkai: foto ke kanan = tengah kotak bergeser ke kiri */
         stage.addEventListener('pointermove', function (e) {
-            if (!drag || !editSize) return;
+            if (!drag || !editing()) return;
             var rect = stage.getBoundingClientRect();
             var c = getCrop(idx, editSize);
             var f = cropFrame(srcImg.width, srcImg.height, SIZE_CM[editSize], c);
             var dx = (e.clientX - drag.x) * (f.w / rect.width);
             var dy = (e.clientY - drag.y) * (f.h / rect.height);
-            c.cx = drag.cx - dx / srcImg.width;
-            c.cy = drag.cy - dy / srcImg.height;
+            c.cx = drag.cx - (f.cos * dx + f.sin * dy) / srcImg.width;
+            c.cy = drag.cy - (-f.sin * dx + f.cos * dy) / srcImg.height;
+            f = cropFrame(srcImg.width, srcImg.height, SIZE_CM[editSize], c);
+            c.cx = f.cx;
+            c.cy = f.cy;
             drawStage();
             updateInfo();
         });
@@ -837,28 +885,44 @@
         }, { passive: false });
 
         cropZoom.addEventListener('input', function () { setZoom(cropZoom.value / 100); });
+        cropLeft.addEventListener('click', function () { setOrientation(-1); });
+        cropRight.addEventListener('click', function () { setOrientation(1); });
+        cropTiltToggle.addEventListener('change', function () {
+            tiltOpenByPhoto[idx] = cropTiltToggle.checked;
+            cropTiltControls.hidden = !cropTiltToggle.checked;
+        });
+        cropTilt.addEventListener('input', function () { setOrientation(0, Number(cropTilt.value)); });
+        cropTiltReset.addEventListener('click', function () { setOrientation(0, 0); });
 
         cropReset.addEventListener('click', function () {
             if (!editSize) return;
-            cropsAll[idx][editSize] = { cx: 0.5, cy: 0.5, zoom: 1 };
+            cropsAll[idx][editSize] = defaultCrop();
             setZoom(1);
         });
 
         /* Perkecil tepat sampai seluruh foto masuk kotak */
         cropFit.addEventListener('click', function () {
             if (!editSize || !srcImg) return;
+            var c = getCrop(idx, editSize);
             var b = baseFrame(srcImg.width, srcImg.height, SIZE_CM[editSize]);
-            cropsAll[idx][editSize] = { cx: 0.5, cy: 0.5, zoom: 1 };
-            setZoom(Math.min(1, b.w / srcImg.width, b.h / srcImg.height));
+            var f = cropFrame(srcImg.width, srcImg.height, SIZE_CM[editSize], c);
+            var w = Math.abs(f.cos) * srcImg.width + Math.abs(f.sin) * srcImg.height;
+            var h = Math.abs(f.sin) * srcImg.width + Math.abs(f.cos) * srcImg.height;
+            c.cx = c.cy = 0.5;
+            setZoom(Math.min(1, b.w / w, b.h / h));
         });
 
         /* ----- Pindah antar foto ----- */
         function loadSrc(i) {
             if (srcImgs[i]) return Promise.resolve(srcImgs[i]);
-            return loadImage(photos[i]).then(function (img) {
+            if (srcLoading[i]) return srcLoading[i];
+            srcLoading[i] = loadImage(photos[i]).then(function (img) {
                 srcImgs[i] = img;
                 return img;
+            }).finally(function () {
+                delete srcLoading[i];
             });
+            return srcLoading[i];
         }
 
         function renderNav() {
@@ -877,26 +941,15 @@
 
         function goPhoto(i) {
             if (i < 0 || i >= N || i === idx) return;
+            endDrag();
             idx = i;
             preview.src = photos[idx];
             srcImg = srcImgs[idx] || null;
             ensureEdit();
             renderColor();
             renderNav();
-            var mine = idx;
-            if (srcImg) { syncCrop(); return; }
-            syncCrop();   // sementara tampilkan preview biasa
-            loadSrc(mine).then(function (img) {
-                if (mine !== idx) return;
-                srcImg = img;
-                syncCrop();
-            }).catch(function () {});
+            refreshPreview();
         }
-
-        loadSrc(0).then(function (img) {
-            srcImg = img;
-            syncCrop();
-        }).catch(function () {});
 
         /* ----- Error ----- */
         function showError(text) {
@@ -933,6 +986,7 @@
             });
 
             syncCrop();
+            refreshPreview();
         }
 
         function showStep(step) {
@@ -999,8 +1053,7 @@
             else bgState.colors[idx] = value;
             saveBgs();
             renderColor();
-            if (editing()) drawStage();
-            updateInfo();
+            refreshPreview();
         }
 
         colorCards.forEach(function (card) {
@@ -1030,8 +1083,7 @@
                 saveBgs();
                 renderColor();
                 renderNav();
-                if (editing()) drawStage();
-                updateInfo();
+                refreshPreview();
             });
         }
 
@@ -1059,7 +1111,127 @@
             return pick;
         }
 
-        singleSelect('bajuGrid', '.baju-card');
+        var bajuGrid = document.getElementById('bajuGrid');
+        var formalCards = Array.from(bajuGrid.querySelectorAll('.baju-card'));
+        var formalBatch = document.getElementById('formalBatch');
+        var formalToggle = document.getElementById('formalToggle');
+        var formalStatus = document.getElementById('formalStatus');
+        var formalManual = document.getElementById('formalManual');
+        var formalControls = document.getElementById('formalControls');
+        var formalInputs = {
+            size: document.getElementById('formalSize'),
+            width: document.getElementById('formalWidth'),
+            tilt: document.getElementById('formalTilt')
+        };
+        var savedFormal = readJson('snapas_formal');
+        var formalStates = photos.map(function (_, i) {
+            var saved = savedFormal[i] || {};
+            return {
+                active: saved.active === true,
+                template: formalCards.some(function (card) { return card.dataset.baju === saved.template; })
+                    ? saved.template : formalCards[0].dataset.baju,
+                manual: false,
+                transform: Object.assign(defaultFormalTransform(), saved.transform)
+            };
+        });
+        var previewPaint = null;
+        var garmentDrag = null;
+
+        function defaultFormalTransform() {
+            return { x: 0, y: 0, size: 1, width: 1, tilt: 0 };
+        }
+
+        function saveFormal() {
+            storageSet('snapas_formal', JSON.stringify(formalStates));
+        }
+
+        function formalActive(i) {
+            return stepOn('ganti-baju-formal') && (N === 1 || formalStates[i].active);
+        }
+
+        function syncFormal() {
+            var state = formalStates[idx];
+            var active = formalActive(idx);
+            var globalOn = stepOn('ganti-baju-formal');
+            formalBatch.hidden = N === 1;
+            formalToggle.disabled = !globalOn;
+            formalToggle.setAttribute('aria-pressed', String(state.active));
+            formalToggle.textContent = (state.active ? 'Nonaktifkan' : 'Aktifkan') + ' Ganti Baju Formal';
+            formalStatus.textContent = 'Foto ' + (idx + 1) + ' / ' + N + ' · ' +
+                (!globalOn ? 'Fitur global nonaktif' : active ? 'Aktif' : 'Nonaktif');
+            formalCards.forEach(function (card) {
+                var selected = card.dataset.baju === state.template;
+                card.disabled = !active;
+                card.classList.toggle('is-active', selected);
+                card.setAttribute('aria-pressed', String(selected));
+            });
+            formalManual.disabled = !active;
+            formalManual.checked = state.manual;
+            formalControls.hidden = !active || !state.manual;
+            garmentPreview.classList.toggle('is-adjustable', active && state.manual && current === 'ganti-baju-formal');
+            Object.keys(formalInputs).forEach(function (field) {
+                var input = formalInputs[field];
+                input.value = field === 'tilt' ? state.transform[field] : Math.round(state.transform[field] * 100);
+                document.getElementById(input.id + 'Value').textContent = input.value + (field === 'tilt' ? '°' : '%');
+            });
+        }
+
+        function updateGarment() {
+            syncFormal();
+            if (previewPaint) {
+                previewPaint(garmentPreview, formalStates[idx].transform);
+                syncCrop();
+            }
+        }
+
+        formalToggle.addEventListener('click', function () {
+            formalStates[idx].active = !formalStates[idx].active;
+            saveFormal();
+            refreshPreview();
+        });
+        singleSelect('bajuGrid', '.baju-card', function (item) {
+            formalStates[idx].template = item.dataset.baju;
+            saveFormal();
+            refreshPreview();
+        });
+        formalManual.addEventListener('change', function () {
+            formalStates[idx].manual = formalManual.checked;
+            syncFormal();
+        });
+        Object.keys(formalInputs).forEach(function (field) {
+            formalInputs[field].addEventListener('input', function () {
+                formalStates[idx].transform[field] = Number(this.value) / (field === 'tilt' ? 1 : 100);
+                saveFormal();
+                updateGarment();
+            });
+        });
+        document.getElementById('formalReset').addEventListener('click', function () {
+            formalStates[idx].transform = defaultFormalTransform();
+            saveFormal();
+            updateGarment();
+        });
+        garmentPreview.addEventListener('pointerdown', function (e) {
+            if (!e.isPrimary || e.button !== 0 || !garmentPreview.classList.contains('is-adjustable')) return;
+            var transform = formalStates[idx].transform;
+            var bounds = garmentPreview.getBoundingClientRect();
+            garmentDrag = { i: idx, id: e.pointerId, x: e.clientX, y: e.clientY,
+                startX: transform.x, startY: transform.y, w: bounds.width, h: bounds.height };
+            garmentPreview.setPointerCapture(e.pointerId);
+            garmentPreview.classList.add('is-dragging');
+        });
+        garmentPreview.addEventListener('pointermove', function (e) {
+            if (!garmentDrag || garmentDrag.id !== e.pointerId || garmentDrag.i !== idx ||
+                !garmentPreview.classList.contains('is-adjustable')) return;
+            var transform = formalStates[idx].transform;
+            transform.x = Math.max(-1, Math.min(1, garmentDrag.startX + (e.clientX - garmentDrag.x) / garmentDrag.w));
+            transform.y = Math.max(-1, Math.min(1, garmentDrag.startY + (e.clientY - garmentDrag.y) / garmentDrag.h));
+            updateGarment();
+        });
+        garmentPreview.addEventListener('lostpointercapture', function () {
+            garmentDrag = null;
+            garmentPreview.classList.remove('is-dragging');
+            saveFormal();
+        });
 
         /* ----- Proses gambar (dijalankan sekali, di akhir) ----- */
         function csrfToken() {
@@ -1070,7 +1242,7 @@
         /* rembg paling lama, jadi hasilnya disimpan per foto dan per warna */
         function requestBackground(i, color) {
             var hit = bgCache[i];
-            if (hit && hit.color === color && hit.image) return Promise.resolve(hit.image);
+            if (hit && hit.color === color) return hit.promise;
 
             controller = new AbortController();
 
@@ -1078,7 +1250,8 @@
             form.append('photo', dataUrlToBlob(photos[i]), 'foto.jpg');
             form.append('color', color);
 
-            return fetch(aiUrl, {
+            var entry = { color: color };
+            entry.promise = fetch(aiUrl, {
                 method: 'POST',
                 headers: { 'X-CSRF-TOKEN': csrfToken(), 'Accept': 'application/json' },
                 body: form,
@@ -1088,46 +1261,125 @@
                     if (!res.ok) {
                         throw new Error(body.message || ('Gagal memproses (kode ' + res.status + ').'));
                     }
-                    bgCache[i] = { color: color, image: body.image };
                     return body.image;
                 });
+            }).catch(function (err) {
+                if (bgCache[i] === entry) delete bgCache[i];
+                throw err;
             });
+            bgCache[i] = entry;
+            return entry.promise;
         }
 
         function settingsKey() {
-            var bgOn = stepOn('ganti-background');
             var cropOn = stepOn('cetak-foto');
             var per = [];
             for (var i = 0; i < N; i++) {
                 per.push([
-                    bgOn ? colorOf(i) : null,
+                    photoEffects(i),
+                    formalActive(i) ? formalStates[i].transform : null,
                     cropOn ? selectedSizes(i).map(function (k) {
                         var c = getCrop(i, k);
-                        return [k, getQty(i, k), c.cx.toFixed(4), c.cy.toFixed(4), c.zoom.toFixed(3)];
+                        return [k, getQty(i, k), c.cx, c.cy, c.zoom, c.turns, c.tilt];
                     }) : null
                 ]);
             }
-            return JSON.stringify([per, stepOn('ganti-baju-formal')]);
+            return JSON.stringify(per);
         }
 
-        /* Satu foto: ganti background (kalau dicentang) lalu satu gambar per ukuran */
-        function processPhoto(i) {
-            var p = Promise.resolve(photos[i]);
+        function photoEffects(i) {
+            return [stepOn('ganti-background') ? colorOf(i) : null,
+                formalActive(i) ? formalStates[i].template : null];
+        }
 
-            if (stepOn('ganti-background')) {
-                p = requestBackground(i, colorOf(i));
+        function prepareGarment(i, template) {
+            var byTemplate = prepared[i] || (prepared[i] = {});
+            if (byTemplate[template]) return byTemplate[template];
+            var module = import(bajuGrid.dataset.module).catch(function () {
+                throw new Error('Modul Ganti Baju Formal gagal dimuat.');
+            });
+            byTemplate[template] = Promise.all([module, loadSrc(i)]).then(function (parts) {
+                return parts[0].prepareFormalWear(parts[1], template);
+            }).catch(function (err) {
+                delete byTemplate[template];
+                throw new Error('Foto ' + (i + 1) + ': ' + err.message);
+            });
+            return byTemplate[template];
+        }
+
+        function refreshPreview() {
+            syncFormal();
+            var i = idx;
+            var template = formalActive(i) ? formalStates[i].template : null;
+            var key = JSON.stringify([i, template]);
+            if (previewKey === key) {
+                syncCrop(); // warna hanya mengubah padding Canvas
+                return;
             }
+            previewKey = key;
+            var revision = ++previewRevision;
+            previewPaint = null;
+            var pending = !!template;
+            previewStatus.hidden = !pending;
+            previewStatus.textContent = pending ? 'Memproses pratinjau…' : '';
+            srcImg = srcImgs[i] || null;
+            preview.src = photos[i];
+            syncCrop();
+            var ready = false;
+            loadSrc(i).then(function (img) {
+                if (previewRevision !== revision || ready) return;
+                srcImg = img;
+                syncCrop();
+            }).catch(function () {});
+            if (!pending) return;
+            prepareGarment(i, template).then(function (paint) {
+                if (previewRevision !== revision) return;
+                ready = true;
+                previewPaint = paint;
+                paint(garmentPreview, formalStates[i].transform);
+                srcImg = garmentPreview;
+                previewStatus.hidden = true;
+                syncCrop();
+            }).catch(function (err) {
+                if (previewRevision !== revision) return;
+                previewStatus.textContent = err.message;
+            });
+        }
 
-            /* Ganti Baju Formal: backend belum ada, langkah ini dilewati */
-
-            return p.then(function (src) {
+        /* Segmentasikan foto asli saja. Pakaian ditambahkan setelah foreground tersedia. */
+        function processPhoto(i) {
+            var transform = Object.assign({}, formalStates[i].transform);
+            var effects = photoEffects(i);
+            var color = effects[0], template = effects[1];
+            var useMask = color && layout.dataset.bgDriver !== 'gemini';
+            var background = color ? requestBackground(i, useMask ? 'transparent' : color) : Promise.resolve(photos[i]);
+            var garment = template ? prepareGarment(i, template) : Promise.resolve(null);
+            return Promise.all([background, garment]).then(function (parts) {
+                var src = parts[0], paint = parts[1];
+                var fill = useMask && color !== 'transparent' ? color : null;
+                if (!paint && !fill) return src;
+                return loadImage(src).then(function (base) {
+                    var canvas = document.createElement('canvas');
+                    if (paint) {
+                        paint(canvas, transform, base, fill);
+                    } else {
+                        canvas.width = base.width;
+                        canvas.height = base.height;
+                        var ctx = canvas.getContext('2d');
+                        ctx.fillStyle = fill;
+                        ctx.fillRect(0, 0, canvas.width, canvas.height);
+                        ctx.drawImage(base, 0, 0);
+                    }
+                    return canvas.toDataURL(paint ? 'image/png' : 'image/jpeg', 0.95);
+                });
+            }).then(function (src) {
                 if (!stepOn('cetak-foto')) {
                     return [{ photo: i, size: null, cm: null, qty: 1, image: src }];
                 }
                 var fill = fillFor(i);
                 return Promise.all(selectedSizes(i).map(function (k) {
                     var c = getCrop(i, k);
-                    var frame = { cx: c.cx, cy: c.cy, zoom: c.zoom };
+                    var frame = { cx: c.cx, cy: c.cy, zoom: c.zoom, turns: c.turns, tilt: c.tilt };
                     return cropToSize(src, SIZE_CM[k], frame, fill).then(function (img) {
                         return { photo: i, size: k, cm: SIZE_CM[k], qty: getQty(i, k), image: img };
                     });

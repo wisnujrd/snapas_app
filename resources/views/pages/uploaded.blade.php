@@ -16,10 +16,36 @@
          data-initial="{{ $initial }}"
          data-upload-url="{{ route('ganti-background.upload') }}"
          data-ai-url="{{ route('ai.ganti-background') }}"
+         data-bg-driver="{{ config('services.bg.driver') }}"
          data-urls='@json($urls)'>
 
-        <div class="preview" id="previewBox">
-            <p class="preview__placeholder">[Preview Image]</p>
+        <div class="preview-column">
+            <div class="preview" id="previewBox">
+                <p class="preview__placeholder">[Preview Image]</p>
+            </div>
+            <div class="crop-orient" id="cropOrient" hidden>
+                <div class="crop-orient__buttons">
+                    <button type="button" class="crop-reset crop-icon" id="cropLeft" title="Putar 90° berlawanan arah jarum jam" aria-label="Putar 90° berlawanan arah jarum jam">
+                        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                            <path d="M3 12a9 9 0 1 1 9 9M3 5v7h7"/>
+                        </svg>
+                    </button>
+                    <button type="button" class="crop-reset crop-icon" id="cropRight" title="Putar 90° searah jarum jam" aria-label="Putar 90° searah jarum jam">
+                        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                            <path d="M21 12a9 9 0 1 0-9 9m9-16v7h-7"/>
+                        </svg>
+                    </button>
+                </div>
+                <div class="crop-orient__tilt" id="cropTiltControls" hidden>
+                    <input type="range" id="cropTilt" min="-45" max="45" step="0.1" value="0" aria-label="Sudut kemiringan dalam derajat">
+                    <output class="crop-tilt__val" id="cropTiltValue" for="cropTilt" aria-live="off">0,0°</output>
+                    <button type="button" class="crop-reset crop-icon crop-icon--small" id="cropTiltReset" title="Reset kemiringan" aria-label="Reset kemiringan">
+                        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                            <path d="M3 12a9 9 0 1 1 2.7 6.5M3 5v7h7"/>
+                        </svg>
+                    </button>
+                </div>
+            </div>
         </div>
 
         {{-- Langkah 1: Ganti Background --}}
@@ -69,18 +95,35 @@
             @include('partials.tabs', ['active' => 'ganti-baju-formal'])
 
             <div class="panel__body">
-                <div class="color-grid" id="bajuGrid">
-                    @foreach (['wanita-1' => 'Wanita 1', 'wanita-2' => 'Wanita 2', 'laki-1' => 'Laki-laki 1', 'laki-2' => 'Laki-laki 2'] as $key => $name)
+                <div class="formal-batch" id="formalBatch" hidden>
+                    <button type="button" class="crop-reset" id="formalToggle">Aktifkan Ganti Baju Formal</button>
+                    <span id="formalStatus" role="status"></span>
+                </div>
+                <div class="color-grid" id="bajuGrid" data-module="{{ asset('assets/js/formal-wear.mjs') }}">
+                    @foreach (['laki-1' => 'Laki-laki 1', 'laki-2' => 'Laki-laki 2', 'wanita-2' => 'Wanita 2'] as $key => $name)
                         <button type="button" class="baju-card {{ $loop->first ? 'is-active' : '' }}"
                                 data-baju="{{ $key }}" aria-pressed="{{ $loop->first ? 'true' : 'false' }}">
-                            <img src="{{ asset('assets/img/baju/' . $key . '.png') }}" alt="">
+                            <img src="{{ asset('assets/img/baju/' . $key . '.webp') }}" alt="">
                             <span class="baju-card__label">{{ $name }}</span>
                         </button>
                     @endforeach
                 </div>
+                <div class="formal-adjust">
+                    <label class="crop-tilt-toggle">
+                        <input type="checkbox" id="formalManual" aria-controls="formalControls">
+                        Penyesuaian manual
+                    </label>
+                    <div id="formalControls" class="formal-controls" hidden>
+                        <p class="crop-hint">Geser pakaian langsung pada pratinjau.</p>
+                        <label>Ukuran <input type="range" id="formalSize" min="50" max="180" value="100"><output id="formalSizeValue"></output></label>
+                        <label>Lebar <input type="range" id="formalWidth" min="50" max="180" value="100"><output id="formalWidthValue"></output></label>
+                        <label>Kemiringan <input type="range" id="formalTilt" min="-30" max="30" step="1" value="0"><output id="formalTiltValue"></output></label>
+                        <button type="button" class="crop-reset" id="formalReset">Reset otomatis</button>
+                    </div>
+                </div>
 
                 <div class="panel__footer">
-                    <p class="panel__note">Fitur ganti baju belum aktif, langkah ini dilewati.</p>
+                    <p class="panel__note">Gunakan pasfoto satu orang menghadap depan dengan bahu terlihat.</p>
                     <p class="panel__error" role="alert" hidden></p>
                     <button type="button" class="btn-next">Lanjut</button>
                 </div>
@@ -117,12 +160,16 @@
                     @endforeach
                 </div>
                 <div class="crop-tools" id="cropTools" hidden>
-                    <p class="crop-hint">Geser kotak di preview untuk memilih bagian foto. Scroll atau slider untuk memperbesar/memperkecil.</p>
+                    <p class="crop-hint">Geser foto di preview. Gunakan scroll atau slider untuk mengatur zoom.</p>
                     <div class="crop-zoom">
                         <label for="cropZoom">Zoom</label>
                         <input type="range" id="cropZoom" min="100" max="400" value="100" step="1">
                         <button type="button" class="crop-reset" id="cropReset">Reset</button>
                     </div>
+                    <label class="crop-tilt-toggle">
+                        <input type="checkbox" id="cropTiltToggle" aria-controls="cropTiltControls" autocomplete="off">
+                        Atur kemiringan
+                    </label>
                     <p class="crop-info" id="cropInfo"></p>
                 </div>
                 <div class="panel__footer">

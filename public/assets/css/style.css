@@ -867,14 +867,43 @@ body.modal-open { overflow: hidden; }
 
 .result-item__save:hover { background: var(--line); }
 
-/* sementara: Ganti Baju Formal disembunyikan */
-.tab[data-step="ganti-baju-formal"],
-.panel[data-panel="ganti-baju-formal"] {
-    display: none !important;
-}
-
 /* ===== Banyak foto: tombol kiri/kanan di preview ===== */
 .preview { position: relative; }
+
+.preview__processing {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    right: 8px;
+    z-index: 2;
+    padding: 6px 10px;
+    border-radius: 8px;
+    background: var(--nav);
+    color: #fff;
+    font-size: 14px;
+    text-align: center;
+    pointer-events: none;
+}
+
+.formal-batch,
+.formal-adjust,
+.formal-controls { display: grid; gap: 8px; }
+.formal-batch { justify-items: start; margin-bottom: 16px; }
+.formal-adjust { margin-top: 16px; }
+.formal-controls[hidden],
+.formal-batch[hidden] { display: none; }
+.formal-controls label {
+    display: grid;
+    grid-template-columns: 6.5rem minmax(0, 1fr) 3.5rem;
+    align-items: center;
+    gap: 8px;
+}
+.formal-controls input { min-width: 0; accent-color: var(--accent); }
+.formal-controls output { text-align: right; }
+.formal-controls button { justify-self: start; }
+.baju-card:disabled { opacity: 0.5; cursor: default; }
+.formal-preview.is-adjustable { cursor: grab; touch-action: none; }
+.formal-preview.is-dragging { cursor: grabbing; }
 
 .preview__arrow {
     position: absolute;
@@ -974,50 +1003,126 @@ body.modal-open { overflow: hidden; }
 /* scroll bar halaman ikut tema gelap */
 html { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 
-/* ===== Putar 90° dan miringkan bebas (tab Cropping) ===== */
+/* ===== Kontrol orientasi di bawah preview crop ===== */
+.preview-column {
+    display: contents;
+}
+
+.preview-column:has(.crop-orient:not([hidden])) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    flex: 0 1 445px;
+    min-width: 0;
+    max-width: min(445px, 100%);
+}
+
+.preview-column .preview.has-image .crop-stage {
+    max-width: 100%;
+}
+
 .crop-orient {
-    display: flex;
-    align-items: center;
-    gap: 14px;
+    width: min(320px, 100%);
+    margin-top: 12px;
+    display: grid;
+    gap: 8px;
 }
 
-.crop-orient input[type="range"] {
-    flex: 1;
-    min-width: 80px;
-    accent-color: var(--accent);
-}
-
-.crop-orient [hidden] { display: none; }
-
-/* sedikit lebih rapat supaya panel tetap muat tanpa scrollbar */
-.crop-tools { gap: 10px; }
-
-.crop-rotate {
-    flex: none;
-    white-space: nowrap;
-}
-
+.crop-orient__buttons,
 .crop-orient__tilt {
     display: flex;
     align-items: center;
-    gap: 10px;
-    font-size: 18px;
-    cursor: pointer;
-    user-select: none;
+    justify-content: center;
+    gap: 8px;
 }
 
-.crop-orient__tilt input {
-    flex: none;
-    width: 22px;
-    height: 22px;
+.crop-orient[hidden],
+.crop-orient__tilt[hidden] {
+    display: none;
+}
+
+.crop-orient__tilt input[type="range"] {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
     accent-color: var(--accent);
-    cursor: pointer;
+}
+
+.crop-tools { gap: 10px; }
+
+.crop-icon {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 44px;
+    padding: 0;
+}
+
+.crop-icon--small {
+    width: 32px;
+    height: 32px;
+}
+
+.crop-icon svg {
+    width: 19px;
+    height: 19px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.crop-tilt-toggle {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 20px;
+}
+
+.crop-tilt-toggle input {
+    flex: none;
+    width: 24px;
+    height: 24px;
+    margin: 0;
+    accent-color: var(--accent);
+}
+
+.crop-reset:disabled {
+    opacity: 0.5;
+    cursor: default;
 }
 
 .crop-tilt__val {
     flex: none;
-    min-width: 52px;
+    min-width: 58px;
     text-align: right;
-    font-size: 16px;
+    font-size: 18px;
     font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 1000px) {
+    .preview-column:has(.crop-orient:not([hidden])) {
+        flex: none;
+        width: min(445px, 100%);
+    }
+
+    .panel--tabbed[data-panel="cetak-foto"] {
+        flex: none;
+        min-height: 0;
+    }
+
+    .panel__body--crop {
+        padding-inline: 24px;
+        overflow: visible;
+    }
+    .panel__body--crop .size-grid { grid-template-columns: repeat(3, minmax(0, 177px)); }
+    .panel__body--crop .crop-zoom { flex-wrap: wrap; gap: 8px; }
+}
+
+@media (max-width: 520px) {
+    .tabs-card { padding-inline: 6px; }
+    .tab { flex: 1 1 0; padding-inline: 4px; white-space: normal; }
+    .tab__label { text-align: center; line-height: 1.15; }
+    .panel__body--crop .size-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

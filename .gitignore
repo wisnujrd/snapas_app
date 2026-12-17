@@ -2,6 +2,9 @@
 # SnaPas - Git Ignore
 # ==========================================
 
+#vscode
+/.vscode/
+
 # Laravel
 /vendor/
 /bootstrap/cache/*.php
